@@ -1,0 +1,460 @@
+#!/usr/bin/env node
+
+/**
+ * DASHBOARD GENERATOR
+ * Creates an interactive HTML dashboard for job applications
+ */
+
+const fs = require("fs");
+const path = require("path");
+
+class DashboardGenerator {
+  constructor(dataDir = "./job_applications") {
+    this.dataDir = dataDir;
+    this.applications = this.loadApplications();
+  }
+
+  loadApplications() {
+    if (!fs.existsSync(this.dataDir)) return [];
+
+    const files = fs.readdirSync(this.dataDir);
+    const apps = [];
+
+    files.forEach((file) => {
+      if (file.endsWith(".json") && !file.includes("tracking")) {
+        try {
+          const data = JSON.parse(
+            fs.readFileSync(path.join(this.dataDir, file), "utf-8")
+          );
+          apps.push(data);
+        } catch (e) {
+          console.error(`Error loading ${file}:`, e.message);
+        }
+      }
+    });
+
+    return apps;
+  }
+
+  getStatistics() {
+    const stats = {
+      total: this.applications.length,
+      ready: this.applications.filter((a) => a.status === "ready_to_apply").length,
+      applied: this.applications.filter((a) => a.status === "applied").length,
+      interview: this.applications.filter((a) => a.status === "interview").length,
+      offer: this.applications.filter((a) => a.status === "offer").length,
+      rejected: this.applications.filter((a) => a.status === "rejection").length,
+    };
+
+    const byCompany = {};
+    this.applications.forEach((app) => {
+      const company = app.job?.company || "Unknown";
+      byCompany[company] = (byCompany[company] || 0) + 1;
+    });
+
+    return { stats, byCompany };
+  }
+
+  generateHTML() {
+    const { stats, byCompany } = this.getStatistics();
+
+    const html = `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Job Applications Dashboard</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+
+        header {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            margin-bottom: 30px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 10px;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+
+        .subtitle {
+            color: #666;
+            font-size: 14px;
+        }
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 20px;
+            margin-bottom: 30px;
+        }
+
+        .stat-card {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+            border-left: 5px solid #667eea;
+        }
+
+        .stat-card.ready {
+            border-left-color: #ffc107;
+        }
+
+        .stat-card.applied {
+            border-left-color: #17a2b8;
+        }
+
+        .stat-card.interview {
+            border-left-color: #fd7e14;
+        }
+
+        .stat-card.offer {
+            border-left-color: #28a745;
+        }
+
+        .stat-card.rejected {
+            border-left-color: #dc3545;
+        }
+
+        .stat-number {
+            font-size: 32px;
+            font-weight: bold;
+            color: #667eea;
+            margin-bottom: 5px;
+        }
+
+        .stat-label {
+            color: #666;
+            font-size: 14px;
+        }
+
+        .charts-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+            gap: 20px;
+            margin-bottom: 30px;
+        }
+
+        .chart-container {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+        }
+
+        .chart-title {
+            font-size: 18px;
+            font-weight: bold;
+            color: #333;
+            margin-bottom: 20px;
+        }
+
+        .applications-list {
+            background: white;
+            border-radius: 10px;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+            overflow: hidden;
+        }
+
+        .list-title {
+            padding: 20px;
+            font-size: 18px;
+            font-weight: bold;
+            color: #333;
+            border-bottom: 1px solid #eee;
+        }
+
+        .application-item {
+            padding: 15px 20px;
+            border-bottom: 1px solid #eee;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            transition: background 0.3s;
+        }
+
+        .application-item:hover {
+            background: #f9f9f9;
+        }
+
+        .app-info h3 {
+            font-size: 16px;
+            color: #333;
+            margin-bottom: 5px;
+        }
+
+        .app-company {
+            font-size: 14px;
+            color: #666;
+        }
+
+        .status-badge {
+            display: inline-block;
+            padding: 5px 12px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: bold;
+            text-transform: uppercase;
+        }
+
+        .status-ready {
+            background: #fff3cd;
+            color: #856404;
+        }
+
+        .status-applied {
+            background: #d1ecf1;
+            color: #0c5460;
+        }
+
+        .status-interview {
+            background: #ffe5cc;
+            color: #9d6f2f;
+        }
+
+        .status-offer {
+            background: #d4edda;
+            color: #155724;
+        }
+
+        .status-rejected {
+            background: #f8d7da;
+            color: #721c24;
+        }
+
+        .footer {
+            text-align: center;
+            color: white;
+            padding: 20px;
+            font-size: 12px;
+        }
+
+        @media (max-width: 768px) {
+            .charts-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .application-item {
+                flex-direction: column;
+                align-items: flex-start;
+                gap: 10px;
+            }
+
+            .status-badge {
+                align-self: flex-start;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>
+                🚀 Job Applications Dashboard
+                <span style="font-size: 24px;">📊</span>
+            </h1>
+            <p class="subtitle">AI-Powered Job Application Tracking</p>
+        </header>
+
+        <div class="stats-grid">
+            <div class="stat-card">
+                <div class="stat-number">${stats.total}</div>
+                <div class="stat-label">Total Applications</div>
+            </div>
+            <div class="stat-card ready">
+                <div class="stat-number" style="color: #ffc107;">${stats.ready}</div>
+                <div class="stat-label">Ready to Apply</div>
+            </div>
+            <div class="stat-card applied">
+                <div class="stat-number" style="color: #17a2b8;">${stats.applied}</div>
+                <div class="stat-label">Applied</div>
+            </div>
+            <div class="stat-card interview">
+                <div class="stat-number" style="color: #fd7e14;">${stats.interview}</div>
+                <div class="stat-label">Interview</div>
+            </div>
+            <div class="stat-card offer">
+                <div class="stat-number" style="color: #28a745;">${stats.offer}</div>
+                <div class="stat-label">Offers</div>
+            </div>
+            <div class="stat-card rejected">
+                <div class="stat-number" style="color: #dc3545;">${stats.rejected}</div>
+                <div class="stat-label">Rejected</div>
+            </div>
+        </div>
+
+        <div class="charts-grid">
+            <div class="chart-container">
+                <div class="chart-title">📈 Status Distribution</div>
+                <canvas id="statusChart"></canvas>
+            </div>
+            <div class="chart-container">
+                <div class="chart-title">🏢 Applications by Company</div>
+                <canvas id="companyChart"></canvas>
+            </div>
+        </div>
+
+        <div class="applications-list">
+            <div class="list-title">📋 All Applications</div>
+            ${this.generateApplicationsList()}
+        </div>
+
+        <div class="footer">
+            <p>Last updated: ${new Date().toLocaleString()}</p>
+            <p>Generated by AI Job Automation System</p>
+        </div>
+    </div>
+
+    <script>
+        // Status Distribution Chart
+        const statusCtx = document.getElementById('statusChart').getContext('2d');
+        new Chart(statusCtx, {
+            type: 'doughnut',
+            data: {
+                labels: ['Ready to Apply', 'Applied', 'Interview', 'Offer', 'Rejected'],
+                datasets: [{
+                    data: [${stats.ready}, ${stats.applied}, ${stats.interview}, ${stats.offer}, ${stats.rejected}],
+                    backgroundColor: [
+                        '#ffc107',
+                        '#17a2b8',
+                        '#fd7e14',
+                        '#28a745',
+                        '#dc3545'
+                    ],
+                    borderColor: 'white',
+                    borderWidth: 2
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: true,
+                plugins: {
+                    legend: {
+                        position: 'bottom'
+                    }
+                }
+            }
+        });
+
+        // Company Distribution Chart
+        const companyCtx = document.getElementById('companyChart').getContext('2d');
+        const companies = ${JSON.stringify(Object.keys(byCompany))};
+        const companyCounts = ${JSON.stringify(Object.values(byCompany))};
+
+        new Chart(companyCtx, {
+            type: 'bar',
+            data: {
+                labels: companies,
+                datasets: [{
+                    label: 'Number of Applications',
+                    data: companyCounts,
+                    backgroundColor: '#667eea',
+                    borderRadius: 5
+                }]
+            },
+            options: {
+                indexAxis: 'y',
+                responsive: true,
+                maintainAspectRatio: true,
+                plugins: {
+                    legend: {
+                        display: false
+                    }
+                },
+                scales: {
+                    x: {
+                        beginAtZero: true,
+                        max: Math.max(...companyCounts) + 1
+                    }
+                }
+            }
+        });
+    </script>
+</body>
+</html>
+    `;
+
+    return html;
+  }
+
+  generateApplicationsList() {
+    if (this.applications.length === 0) {
+      return '<div style="padding: 20px; color: #999;">No applications yet</div>';
+    }
+
+    return this.applications
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+      .map((app) => {
+        const company = app.job?.company || "Unknown";
+        const title = app.job?.title || "Unknown";
+        const status = app.status || "pending";
+        const statusEmoji = this.getStatusEmoji(status);
+
+        return `
+        <div class="application-item">
+            <div class="app-info">
+                <h3>${title}</h3>
+                <div class="app-company">${company}</div>
+            </div>
+            <span class="status-badge status-${status}">${statusEmoji} ${status.replace(/_/g, " ")}</span>
+        </div>
+        `;
+      })
+      .join("");
+  }
+
+  getStatusEmoji(status) {
+    const emojis = {
+      ready_to_apply: "📝",
+      applied: "✅",
+      interview: "🎯",
+      offer: "🎉",
+      rejection: "❌",
+      pending: "⏳",
+    };
+    return emojis[status] || "•";
+  }
+
+  save() {
+    const dashboardPath = path.join(this.dataDir, "dashboard.html");
+    const html = this.generateHTML();
+    fs.writeFileSync(dashboardPath, html);
+    console.log(`\n✅ Dashboard generated: ${dashboardPath}`);
+    console.log(`📂 Open in browser to view: file://${path.resolve(dashboardPath)}`);
+  }
+}
+
+// ==================== MAIN ====================
+
+function main() {
+  console.log("🎨 Generating Dashboard...\n");
+  const generator = new DashboardGenerator();
+  generator.save();
+}
+
+main();
